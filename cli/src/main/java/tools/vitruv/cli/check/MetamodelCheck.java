@@ -22,6 +22,8 @@ import org.eclipse.emf.ecore.EClassifier;
 import org.eclipse.emf.ecore.ENamedElement;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EPackage;
+import org.eclipse.emf.ecore.EcorePackage;
+import org.eclipse.emf.ecore.impl.EPackageRegistryImpl;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
@@ -30,6 +32,7 @@ import org.eclipse.emf.ecore.util.EObjectValidator;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.ecore.xmi.XMIException;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
+import org.eclipse.emf.ecore.xml.type.XMLTypePackage;
 import org.xml.sax.SAXParseException;
 import tools.vitruv.cli.configuration.SavedConfiguration.Metamodel;
 import tools.vitruv.cli.options.GenmodelPrecheck;
@@ -60,7 +63,7 @@ final class MetamodelCheck {
    * @param metamodels the metamodels of the configuration
    */
   MetamodelCheck(List<Metamodel> metamodels) {
-    GenModelPackage.eINSTANCE.eClass();
+    resourceSet.setPackageRegistry(basePackages());
     resourceSet
         .getResourceFactoryRegistry()
         .getExtensionToFactoryMap()
@@ -313,6 +316,19 @@ final class MetamodelCheck {
           // code is generated without the genmodel entries that refer to missing elements
           findings.add(required ? Finding.error(file, message) : Finding.warning(file, message));
         });
+  }
+
+  /**
+   * Returns the packages every metamodel can refer to. The global registry may contain more of
+   * them, e.g. the generated packages of the metamodels, which the build does not know.
+   */
+  private static EPackage.Registry basePackages() {
+    EPackage.Registry registry = new EPackageRegistryImpl();
+    for (EPackage basePackage :
+        List.of(EcorePackage.eINSTANCE, XMLTypePackage.eINSTANCE, GenModelPackage.eINSTANCE)) {
+      registry.put(basePackage.getNsURI(), basePackage);
+    }
+    return registry;
   }
 
   /** Returns whether the document is a file of the configuration that is reported anyway. */

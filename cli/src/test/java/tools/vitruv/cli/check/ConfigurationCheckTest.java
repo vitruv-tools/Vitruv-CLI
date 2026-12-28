@@ -7,9 +7,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EClass;
+import org.eclipse.emf.ecore.EPackage;
+import org.eclipse.emf.ecore.EcoreFactory;
+import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.vitruv.cli.check.Finding.Severity;
 import tools.vitruv.cli.configuration.SavedConfiguration;
 import tools.vitruv.cli.configuration.SavedConfiguration.Metamodel;
@@ -18,6 +25,8 @@ class ConfigurationCheckTest {
   private static final Path RESOURCES = Path.of("src/test/resources");
   private static final String DEVICE =
       "<eClassifiers xsi:type=\"ecore:EClass\" name=\"Device\" eSuperTypes=\"#//Component\"/>";
+
+  private static final String NAMESPACE2 = "http://vitruv.tools/methodologisttemplate/model2";
 
   @TempDir Path directory;
   private Path ecore;
@@ -194,18 +203,58 @@ class ConfigurationCheckTest {
             "Refers to 'unknown.ecore' (//Some), which is not part of the configuration");
   }
 
-  @Test
-  void referenceByNamespaceIsReportedWithTheFileName() throws IOException {
-    replace(
-        ecore,
-        DEVICE,
-        DEVICE.replace(
-            "//Component", "//Component http://vitruv.tools/methodologisttemplate/model2#//Link"));
+  /** The generated packages are registered globally if a V-SUM was used in the same process. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void referenceByNamespaceIsReportedWithTheFileName(boolean registered) throws IOException {
+    replace(ecore, DEVICE, DEVICE.replace("//Component", "//Component " + NAMESPACE2 + "#//Link"));
+    Object previous = EPackage.Registry.INSTANCE.remove(NAMESPACE2);
+    try {
+      if (registered) {
+        EPackage.Registry.INSTANCE.put(NAMESPACE2, packageWithLink());
+      }
 
-    assertThat(errors(check()))
-        .containsExactly(
-            "Refers to 'http://vitruv.tools/methodologisttemplate/model2' (//Link), but metamodels"
-                + " are only found by their file name, so it has to refer to 'model2.ecore'");
+      assertThat(errors(check()))
+          .containsExactly(
+              "Refers to '"
+                  + NAMESPACE2
+                  + "' (//Link), but metamodels are only found by their file name, so it has to"
+                  + " refer to 'model2.ecore'");
+    } finally {
+      EPackage.Registry.INSTANCE.remove(NAMESPACE2);
+      if (previous != null) {
+        EPackage.Registry.INSTANCE.put(NAMESPACE2, previous);
+      }
+    }
+  }
+
+  private static EPackage packageWithLink() {
+    EPackage ePackage = EcoreFactory.eINSTANCE.createEPackage();
+    ePackage.setName("model2");
+    ePackage.setNsURI(NAMESPACE2);
+    EClass link = EcoreFactory.eINSTANCE.createEClass();
+    link.setName("Link");
+    ePackage.getEClassifiers().add(link);
+    new ResourceImpl(URI.createURI(NAMESPACE2)).getContents().add(ePackage);
+    return ePackage;
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "http://www.eclipse.org/emf/2002/Ecore#//EString",
+        "http://www.eclipse.org/emf/2003/XMLType#//String"
+      })
+  void typesOfTheBasePackagesAreFound(String type) throws IOException {
+    replace(
+        ecore2,
+        "</ecore:EPackage>",
+        "<eClassifiers xsi:type=\"ecore:EClass\" name=\"Extra\"><eStructuralFeatures"
+            + " xsi:type=\"ecore:EAttribute\" name=\"x\" eType=\"ecore:EDataType "
+            + type
+            + "\"/></eClassifiers></ecore:EPackage>");
+
+    assertThat(errors(check())).isEmpty();
   }
 
   @Test
