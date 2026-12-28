@@ -1,6 +1,7 @@
 package tools.vitruv.cli.configuration;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,7 +16,6 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
-import tools.vitruv.cli.options.FileUtils;
 
 /** The VitruvConfiguration class is used to store the configuration of the Vitruv CLI. */
 @Slf4j
@@ -128,7 +128,8 @@ public class VitruvConfiguration {
   public List<String> getChangePropagationSpecificationNames() {
     List<String> specificationNames = new ArrayList<>();
     for (Path reactionLocation : reactionLocations) {
-      for (String name : FileUtils.findOptions(reactionLocation.toFile(), "reactions:")) {
+      for (ReactionsFile.Declaration segment : readReactions(reactionLocation).segments()) {
+        String name = segment.name();
         specificationNames.add(
             "mir.reactions."
                 + name
@@ -139,6 +140,14 @@ public class VitruvConfiguration {
       }
     }
     return specificationNames;
+  }
+
+  private static ReactionsFile readReactions(Path file) {
+    try {
+      return ReactionsFile.read(file);
+    } catch (IOException e) {
+      throw new IllegalArgumentException("Could not read file " + file + ": " + e.getMessage(), e);
+    }
   }
 
   /**
