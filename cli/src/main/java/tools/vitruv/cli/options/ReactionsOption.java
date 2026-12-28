@@ -35,19 +35,7 @@ public class ReactionsOption extends VitruvCLIOption {
     }
 
     Path reactionsDir = Path.of(dirValue).toAbsolutePath().normalize();
-    if (!Files.exists(reactionsDir)) {
-      throw new IllegalArgumentException("Reactions directory does not exist: " + reactionsDir);
-    }
-    if (!Files.isDirectory(reactionsDir)) {
-      throw new IllegalArgumentException("Reactions path is not a directory: " + reactionsDir);
-    }
-
-    List<Path> reactionFiles = listReactionFiles(reactionsDir);
-    if (reactionFiles.isEmpty()) {
-      throw new IllegalArgumentException("No .reactions files found in directory: " + reactionsDir);
-    }
-
-    configuration.setReactionLocations(reactionFiles);
+    configuration.setReactionLocations(reactionFilesIn(reactionsDir));
   }
 
   @Override
@@ -83,7 +71,28 @@ public class ReactionsOption extends VitruvCLIOption {
     return builder;
   }
 
-  private List<Path> listReactionFiles(Path reactionsDir) {
+  /**
+   * Lists the reactions files in a directory.
+   *
+   * @param reactionsDir the directory
+   * @return the {@code .reactions} files in the directory, sorted by name
+   * @throws IllegalArgumentException if the directory does not exist or has no reactions files
+   */
+  static List<Path> reactionFilesIn(Path reactionsDir) {
+    if (!Files.exists(reactionsDir)) {
+      throw new IllegalArgumentException("Reactions directory does not exist: " + reactionsDir);
+    }
+    if (!Files.isDirectory(reactionsDir)) {
+      throw new IllegalArgumentException("Reactions path is not a directory: " + reactionsDir);
+    }
+    List<Path> reactionFiles = listReactionFiles(reactionsDir);
+    if (reactionFiles.isEmpty()) {
+      throw new IllegalArgumentException("No .reactions files found in directory: " + reactionsDir);
+    }
+    return reactionFiles;
+  }
+
+  private static List<Path> listReactionFiles(Path reactionsDir) {
     try (var stream = Files.list(reactionsDir)) {
       return stream
           .filter(Files::isRegularFile)

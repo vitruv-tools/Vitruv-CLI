@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.CommandLineParser;
@@ -16,8 +17,14 @@ import org.apache.commons.cli.Option;
 import org.apache.commons.cli.Options;
 import org.apache.commons.cli.ParseException;
 
+import ch.qos.logback.classic.Level;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.vitruv.cli.check.CheckCommand;
+import tools.vitruv.cli.check.SaveCommand;
 import tools.vitruv.cli.options.ApplyOption;
+import tools.vitruv.cli.options.ConfigurationOptions;
 import tools.vitruv.cli.configuration.VitruvConfiguration;
 import tools.vitruv.cli.exceptions.MissingModelException;
 import tools.vitruv.cli.options.ConstraintOption;
@@ -53,7 +60,26 @@ public class CLI {
           new ValidateCommand(System.out, System.err)
               .run(Arrays.copyOfRange(args, 1, args.length)));
     }
+    if (args.length > 0 && SaveCommand.NAME.equals(args[0])) {
+      logOnlyProblems();
+      System.exit(
+          new SaveCommand(System.out, System.err).run(Arrays.copyOfRange(args, 1, args.length)));
+    }
+    if (args.length > 0 && CheckCommand.NAME.equals(args[0])) {
+      logOnlyProblems();
+      System.exit(
+          new CheckCommand(System.out, System.err, new CLI()::buildProject)
+              .run(Arrays.copyOfRange(args, 1, args.length)));
+    }
     new CLI().parseCLI(args);
+  }
+
+  /** Keeps the progress of the build out of the output of commands that print a report. */
+  private static void logOnlyProblems() {
+    if (LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME)
+        instanceof ch.qos.logback.classic.Logger logger) {
+      logger.setLevel(Level.WARN);
+    }
   }
 
   /**
@@ -92,10 +118,10 @@ public class CLI {
     CommandLineParser parser = new DefaultParser();
     VitruvConfiguration configuration = new VitruvConfiguration();
 
-    ParsedCli parsedCli = createParsedCli(parser, args);
+    ParsedCli parsedCli = createParsedCli(parser, ConfigurationOptions.expandLoad(args));
     CommandLine line = parsedCli.line();
 
-    validateReactionOptions(line);
+    ConfigurationOptions.requireExclusive(line);
 
     VirtualModelBuilder builder = new VirtualModelBuilder();
 
@@ -107,12 +133,39 @@ public class CLI {
 
     generateFiles(configuration);
     runPreBuild(line, builder, configuration);
-    runMavenBuild(configuration);
+    int exitCode = runMavenBuild(configuration, log::info);
+    if (exitCode != 0) {
+      throw new Error(
+          "Error occurred during maven build! Please fix your setup accordingly! Exit code: "
+              + exitCode);
+    }
     runPostBuild(line, builder, configuration);
 
     VirtualModel virtualModel = builder.buildAndInitialize();
     log.info(virtualModel.toString());
     return Optional.of(virtualModel);
+  }
+
+  /**
+   * Generates the project for the given arguments and builds it with Maven, but does not create the
+   * virtual model from the result.
+   *
+   * @param args The command line arguments.
+   * @param output receives every line Maven prints
+   * @return the exit code of Maven
+   * @throws ParseException if the arguments cannot be parsed
+   * @throws IOException if the Maven build cannot be started or files cannot be written
+   * @throws InterruptedException if the Maven build is interrupted
+   * @throws MissingModelException if no package name could be derived from the metamodels
+   */
+  int buildProject(String[] args, Consumer<String> output)
+      throws ParseException, IOException, InterruptedException, MissingModelException {
+    VitruvConfiguration configuration = new VitruvConfiguration();
+    ParsedCli parsedCli = createParsedCli(new DefaultParser(), args);
+    prepareOptionsInOrder(parsedCli.line(), configuration, parsedCli);
+    generateFiles(configuration);
+    runPreBuild(parsedCli.line(), new VirtualModelBuilder(), configuration);
+    return runMavenBuild(configuration, output);
   }
 
   /**
@@ -166,23 +219,6 @@ public class CLI {
         applyOpt,
         constraintOpt,
         constraintsOpt);
-  }
-
-  /**
-   * Validates mutually exclusive reaction and constraint options.
-   *
-   * @param line the parsed command line
-   * @throws ParseException if both reaction or both constraint options are provided
-   */
-  private void validateReactionOptions(CommandLine line) throws ParseException {
-    if (line.hasOption("r") && line.hasOption("rs")) {
-      throw new ParseException(
-          "Options -r/--reaction and -rs/--reactions-source are mutually exclusive.");
-    }
-    if (line.hasOption("c") && line.hasOption("cs")) {
-      throw new ParseException(
-          "Options -c/--constraint and -cs/--constraints are mutually exclusive.");
-    }
   }
 
   /**
@@ -275,10 +311,12 @@ public class CLI {
    * Executes the Maven build in the generated project directory.
    *
    * @param configuration the Vitruv configuration
+   * @param output receives every line Maven prints
+   * @return the exit code of Maven
    * @throws IOException if the process cannot be started
    * @throws InterruptedException if the process is interrupted
    */
-  private void runMavenBuild(VitruvConfiguration configuration)
+  private int runMavenBuild(VitruvConfiguration configuration, Consumer<String> output)
       throws IOException, InterruptedException {
     ProcessBuilder pbuilder = createMavenProcessBuilder(configuration);
     Process process = pbuilder.start();
@@ -287,16 +325,11 @@ public class CLI {
         new BufferedReader(new InputStreamReader(process.getInputStream()))) {
       String line;
       while ((line = reader.readLine()) != null) {
-        log.info(line);
+        output.accept(line);
       }
     }
 
-    process.waitFor();
-    if (process.exitValue() != 0) {
-      throw new Error(
-          "Error occurred during maven build! Please fix your setup accordingly! Exit code: "
-              + process.exitValue());
-    }
+    return process.waitFor();
   }
 
   /**
@@ -315,6 +348,8 @@ public class CLI {
       pbuilder = new ProcessBuilder("bash", "-c", command);
     }
 
+    // An error stream that nobody reads blocks the build as soon as its buffer is full.
+    pbuilder.redirectErrorStream(true);
     pbuilder.directory(
         new File(configuration.getLocalPath().toFile().getAbsoluteFile().toString().trim()));
     return pbuilder;

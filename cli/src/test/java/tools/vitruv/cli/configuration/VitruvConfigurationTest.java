@@ -1,6 +1,7 @@
 package tools.vitruv.cli.configuration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -75,5 +76,39 @@ class VitruvConfigurationTest {
             "mir.reactions.aToB.AToBChangePropagationSpecification",
             "mir.reactions.bToA.BToAChangePropagationSpecification",
             "mir.reactions.other.OtherChangePropagationSpecification");
+  }
+
+  @Test
+  void getChangePropagationSpecificationNames_shouldNotDependOnTheFormatting(@TempDir Path tempDir)
+      throws Exception {
+    Path file =
+        Files.writeString(
+            tempDir.resolve("formatted.reactions"),
+            """
+            import "http://a" as a
+              reactions: indented in reaction to changes in a
+            execute actions in a
+            // reactions: comment
+            reactions :
+              spread
+            in reaction to changes in a
+            """);
+    VitruvConfiguration configuration = new VitruvConfiguration();
+    configuration.setReactionLocations(List.of(file));
+
+    assertThat(configuration.getChangePropagationSpecificationNames())
+        .containsExactly(
+            "mir.reactions.indented.IndentedChangePropagationSpecification",
+            "mir.reactions.spread.SpreadChangePropagationSpecification");
+  }
+
+  @Test
+  void getChangePropagationSpecificationNames_shouldFailWhenAFileIsMissing(@TempDir Path tempDir) {
+    VitruvConfiguration configuration = new VitruvConfiguration();
+    configuration.setReactionLocations(List.of(tempDir.resolve("missing.reactions")));
+
+    assertThatThrownBy(configuration::getChangePropagationSpecificationNames)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("missing.reactions");
   }
 }

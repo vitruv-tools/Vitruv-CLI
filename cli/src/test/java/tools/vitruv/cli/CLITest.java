@@ -8,9 +8,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
 import org.apache.commons.cli.ParseException;
@@ -22,10 +24,13 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.xmi.impl.XMIResourceFactoryImpl;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.vitruv.change.utils.ProjectMarker;
+import tools.vitruv.cli.check.SaveCommand;
 import tools.vitruv.cli.options.FileUtils;
 import tools.vitruv.framework.views.CommittableView;
 import tools.vitruv.framework.views.View;
@@ -198,6 +203,85 @@ class CLITest {
         new CLI().run(new String[] {"-pg", "--apply", "-m", metamodelsIn(metamodels)});
 
     assertThat(vsum).isEmpty();
+  }
+
+  @Test
+  void savedConfigurationIsBuilt() throws Exception {
+    Path folder = cleanFolder(OUTPUT_ROOT.resolve("saved-configuration"));
+    Path file = OUTPUT_ROOT.resolve("saved.vsum.json");
+    int exitCode =
+        new SaveCommand(System.out, System.err)
+            .run(
+                new String[] {
+                  file.toString(),
+                  "-m", metamodelsIn(TEST_RESOURCES.resolve("model")),
+                  "-f", OUTPUT_ROOT.resolve("replaced-folder").toString(),
+                  "-u", "default",
+                  "-r", MODEL_TO_MODEL2_REACTIONS.toString()
+                });
+
+    Optional<VirtualModel> vsum =
+        new CLI().run(new String[] {"--load", file.toString(), "-f", folder.toString()});
+
+    assertThat(exitCode).isEqualTo(SaveCommand.SUCCEEDED);
+    assertThat(vsum).isPresent();
+    assertGeneratedVsumTestWasExecuted(folder);
+    assertRootIsPropagated(vsum.get(), folder, MODEL_FACTORY, "System", "model", "Root");
+    assertThat(OUTPUT_ROOT.resolve("replaced-folder")).doesNotExist();
+  }
+
+  @Test
+  void savedConfigurationKeepsThePrecheckOptions() throws Exception {
+    Path metamodels = copyMetamodelsTo(cleanFolder(OUTPUT_ROOT.resolve("metamodels-saved")));
+    Path file = OUTPUT_ROOT.resolve("precheck.vsum.json");
+    new SaveCommand(System.out, System.err)
+        .run(new String[] {file.toString(), "-m", metamodelsIn(metamodels)});
+
+    Optional<VirtualModel> vsum =
+        new CLI().run(new String[] {"-l", file.toString(), "-pg", "--apply"});
+
+    assertThat(vsum).isEmpty();
+    assertThat(metamodels.resolve("model2.genmodel")).content().contains("creationIcons=\"false\"");
+  }
+
+  @Test
+  void incompleteSavedConfigurationIsNotBuilt() {
+    Path file = OUTPUT_ROOT.resolve("incomplete.vsum.json");
+    new SaveCommand(System.out, System.err)
+        .run(new String[] {file.toString(), "-u", "default"});
+    String[] args = {"-l", file.toString()};
+
+    assertThatThrownBy(() -> new CLI().run(args))
+        .isInstanceOf(ParseException.class)
+        .hasMessageContaining("Missing required options: m, f");
+  }
+
+  /** EMF prints several stack traces for this metamodel, more than the pipe to the CLI can hold. */
+  @Test
+  @Timeout(value = 5, unit = TimeUnit.MINUTES, threadMode = ThreadMode.SEPARATE_THREAD)
+  void failingBuildWithLongErrorOutputDoesNotBlock() throws Exception {
+    Path metamodels =
+        copyMetamodelsTo(cleanFolder(OUTPUT_ROOT.resolve("metamodels-unresolved")));
+    Path ecore = metamodels.resolve("model.ecore");
+    Files.writeString(
+        ecore,
+        Files.readString(ecore)
+            .replace(
+                "name=\"Device\" eSuperTypes=\"",
+                "name=\"Device\" eSuperTypes=\"missing/model2.ecore#//Entity "));
+    Path folder = cleanFolder(OUTPUT_ROOT.resolve("unresolved"));
+    List<String> output = new ArrayList<>();
+
+    int exitCode =
+        new CLI()
+            .buildProject(
+                new String[] {
+                  "-m", metamodelsIn(metamodels), "-f", folder.toString(), "-u", "default"
+                },
+                output::add);
+
+    assertThat(exitCode).isNotZero();
+    assertThat(output).anyMatch(line -> line.contains("JETException"));
   }
 
   @Test

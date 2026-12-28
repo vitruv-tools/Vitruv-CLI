@@ -11,6 +11,54 @@ Options:
 - apply (--apply): Apply detected `.genmodel` fixes immediately without interactive confirmation. Only relevant together with `-pg` / `--precheck-genmodel`.
 - c (--constraint): The path to an OCL constraint file (`.ocl`) that is built into the VSUM. Can be repeated.
 - cs (--constraints): The path to a directory whose `.ocl` files are built into the VSUM. Mutually exclusive with -c/--constraint.
+- l (--load): The path to a [saved configuration](#saved-configurations). Options on the command line replace the parts they specify.
+
+## Saved Configurations
+
+The metamodels, reactions and other inputs of a project can be saved to a file and used again later. The configuration may be tentative: parts can be missing, and the files do not have to exist or be correct yet.
+
+```bash
+vitruv-cli save shop.vsum.json -m "Shop.ecore,Shop.genmodel;Stock.ecore,Stock.genmodel" -r shop.reactions -u default
+vitruv-cli check shop.vsum.json
+vitruv-cli -l shop.vsum.json -f projectFolder
+```
+
+- `save <file>` saves the options and lists the problems of the configuration that are visible without building it. With `-l`, it starts from another saved configuration, e.g. `save shop2.vsum.json -l shop.vsum.json -r shop2.reactions`. An existing file is only replaced if it is a saved configuration.
+- `check [<file>]` reports whether the configuration can be built (see below). Options replace the parts in the file, or are checked on their own without a file.
+- `-l <file>` builds the saved configuration. The folder can be saved as well or given with `-f`.
+
+The file can also be written by hand. All parts except the version are optional, and paths are relative to the file, so it can be shared together with the metamodels and reactions:
+
+```json
+{
+  "version" : 1,
+  "folder" : "projectFolder",
+  "userInteractor" : "default",
+  "metamodels" : [
+    {
+      "ecore" : "Shop.ecore",
+      "genmodel" : "Shop.genmodel"
+    }
+  ],
+  "reactions" : [
+    "shop.reactions"
+  ],
+  "constraintsDirectory" : "constraints"
+}
+```
+
+Directories are given as `reactionsDirectory` and `constraintsDirectory`, single files as `reactions` and `constraints`.
+
+### Checking whether a configuration can be built
+
+`check` first looks for problems that are visible without a build: missing or malformed files, invalid metamodels, references to files that are not part of the configuration, genmodels that do not fit their metamodel, and imports or names in the reactions files that do not match. If there are no errors, it generates the project in a temporary folder and builds it with Maven. This finds the mistakes inside of reactions, too, but takes longer. With `-q` (`--quick`), the project is not built.
+
+```
+[ERROR] shop.reactions:12: missing ')' at '}'
+[WARNING] Stock.genmodel: Would set creationIcons=false. (applied by --precheck-genmodel --apply)
+```
+
+Neither the configured files nor the configured folder are changed. The exit code is `0` if there are no errors, `1` if the configuration cannot be built, and `2` if the arguments are invalid or the build could not be started. If the build fails, the temporary folder is kept with the output of Maven in `maven.log`.
 
 ## Constraints
 
